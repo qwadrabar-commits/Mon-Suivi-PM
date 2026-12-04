@@ -224,7 +224,20 @@ var CALC = (function(){
       .sort(function(a,b){return (b.roas===null?-1:b.roas)-(a.roas===null?-1:a.roas)});
     return {rows:rows,types:bt};
   }
-  return {rankPubs:rankPubs,chargeDues:chargeDues,echStatus:echStatus,echDue:echDue,clientStats:clientStats,part:part,fbBills:fbBills,adStats:adStats,pubStats:pubStats,serviceStats:serviceStats,DIG_IN:DIG_IN,ds:ds,pd:pd,ym:ym,monday:monday,addDays:addDays,addMonths:addMonths,sum:sum,chargesTotal:chargesTotal,envelopes:envelopes,allocate:allocate,split:split,weeklyBudget:weeklyBudget,weekSpent:weekSpent,monthTotals:monthTotals,weekdays:weekdays,vtc:vtc};
+  // Free budget: the margin left once the month's envelopes (charges + savings + one-offs) and one-off payments are covered,
+  // spread over the weeks left. Spending it is the 'Dépense libre' category.
+  function freeBudget(S,tx,ech,month,today){
+    var inc=monthTotals(S,tx,month,'perso').in,need=sum(envelopes(S,month),function(e){return e.a});
+    var echM=sum(ech.filter(function(e){return ym(e.date)===month}),function(e){return +e.montant||0});
+    var marge=inc-need-echM,lib=tx.filter(function(t){return t.m==='perso'&&t.k==='out'&&t.c==='Dépense libre'&&ym(t.d)===month});
+    var first=month+'-01',last=month+'-'+String(new Date(+month.slice(0,4),+month.slice(5,7),0).getDate());
+    var ws=monday(today);if(ws<first)ws=first;if(ym(today)!==month)ws=today<first?first:last;
+    var weeks=Math.max(1,Math.ceil((pd(last)-pd(ws))/864e5/7+1/7));
+    var before=sum(lib.filter(function(t){return t.d<ws}),function(t){return t.a}),wk=sum(lib.filter(function(t){return t.d>=ws&&t.d<=addDays(ws,6)}),function(t){return t.a});
+    var week=Math.max(0,marge-before)/weeks;
+    return {inc:inc,need:need,ech:echM,marge:marge,spent:before+wk,weeks:weeks,week:week,weekSpent:wk,left:week-wk};
+  }
+  return {freeBudget:freeBudget,rankPubs:rankPubs,chargeDues:chargeDues,echStatus:echStatus,echDue:echDue,clientStats:clientStats,part:part,fbBills:fbBills,adStats:adStats,pubStats:pubStats,serviceStats:serviceStats,DIG_IN:DIG_IN,ds:ds,pd:pd,ym:ym,monday:monday,addDays:addDays,addMonths:addMonths,sum:sum,chargesTotal:chargesTotal,envelopes:envelopes,allocate:allocate,split:split,weeklyBudget:weeklyBudget,weekSpent:weekSpent,monthTotals:monthTotals,weekdays:weekdays,vtc:vtc};
 })();
 if(typeof module!=='undefined')module.exports=CALC;
 </script>
@@ -321,7 +334,7 @@ function putTx(t,old){
 function delTx(t){const m=C.ym(t.d);months[m]=(months[m]||[]).filter(x=>x.id!==t.id);save('m-'+m)}
 function cats(m,k){
   if(m==='vtc')return k==='in'?VTC_IN:VTC_OUT;
-  return k==='in'?[...SERVICES,'Autre entrée']:[...S.charges.map(c=>c.n),'Épargne',...S.ponct.map(p=>p.n),'Publicité','Paiement Facebook',...ECH_CATS,'Autre sortie'];
+  return k==='in'?[...SERVICES,'Autre entrée']:[...S.charges.map(c=>c.n),'Épargne',...S.ponct.map(p=>p.n),'Dépense libre','Publicité','Paiement Facebook',...ECH_CATS,'Autre sortie'];
 }
 function quick(c){
   if(c==='Création de page')return[S.prix.page,S.prix.page*2];
@@ -361,16 +374,22 @@ function home(){
     const age=lb?Math.round((C.pd(today())-C.pd(lb))/864e5):null;
     if(age===null||age>=7)h+=`<div class="alert amb">${age===null?'Aucune copie de sauvegarde encore faite.':'Dernière copie de sauvegarde il y a '+age+' jours.'} Tes données sont sur ce téléphone : garde une copie. <button class="btn" style="min-height:38px;margin-top:8px" data-exp="json">Faire une copie</button></div>`}
   if(isCur){const u=dues(month).filter(e=>{const s=C.echStatus(tx(),e,today());return s.late||s.soon});if(u.length)h+=`<div class="alert amb">Échéance proche ou en retard : ${u.map(e=>esc(e.nom)+' ('+dLabel(e.date)+')').join(', ')}</div>`}
-  if(isCur&&ws>wb)h+=`<div class="alert red">Budget de la semaine dépassé de ${F(ws-wb)}. Freine sur nourriture, transport et divers jusqu'à lundi.</div>`;
-  else if(isCur&&ws>=wb*.8)h+=`<div class="alert amb">Attention : ${Math.round(ws/wb*100)} % du budget de la semaine est déjà utilisé.</div>`;
+  const FB=C.freeBudget(S,tx(),ech,month,today());
+  if(isCur&&FB.left<0)h+=`<div class="alert red">Budget libre de la semaine dépassé de ${F(-FB.left)}. Plus de largesses jusqu'à lundi.</div>`;
+  if(isCur&&ws>wb)h+=`<div class="alert amb">Nourriture, transport et divers : ${F(ws)} cette semaine pour ${F(wb)} prévus.</div>`;
   h+=`<div class="card hero"><div class="mute">Revenus digital du mois (ta part)</div><div class="big">${F(A.I)}</div>
   <div class="bar" aria-hidden="true">${A.rows.map((r,i)=>`<i style="width:${A.T?Math.min(r.alloc,r.a)/A.T*100:0}%;background:${colors[i%5]}"></i>`).join('')}</div>
   <div class="row mute"><span>Objectif ${F(A.T)}</span><span>${A.I>=A.T?'Objectif atteint':'Il manque '+F(A.T-A.I)}</span></div></div>`;
   h+=`<div class="grid2"><div class="kpi"><span class="mute">Dépenses perso</span><b class="out">${F(P.out)}</b></div><div class="kpi"><span class="mute">Solde perso du mois</span><b class="${P.net<0?'out':''}">${F(P.net)}</b></div></div>`+fbCard(C.fbBills(S,tx()));
   {const D=C.echDue(tx(),dues(month),month,today());if(D.n)h+=`<div class="card" style="margin-top:12px"><div class="row"><b>Charges et échéances à payer</b><span class="num out">${F(D.left)}</span></div><div class="row mute"><span>Reste après échéances</span><span class="num">${F(P.net-D.left)}</span></div><button class="btn ghost" style="min-height:36px;margin-top:8px" data-tab="ech">Voir les ${D.n} échéance(s)</button></div>`}
-  if(isCur)h+=`<div class="card" style="margin-top:12px"><div class="row"><b>Petites dépenses de la semaine</b><span class="num">${F(ws)} / ${F(wb)}</span></div>
+  h+=`<div class="card" style="margin-top:12px;border:2px solid ${FB.left<0?'var(--red)':'var(--green)'}"><div class="row"><b>Budget libre ${isCur?'de la semaine':'du mois'}</b><span class="num ${FB.left<0?'out':'in'}" style="font-size:20px">${F(isCur?FB.left:Math.max(0,FB.marge)-FB.spent)}</span></div>
+  ${isCur?`<div class="bar"><i style="width:${pct(FB.weekSpent,FB.week)}%;background:${FB.left<0?'var(--red)':FB.weekSpent>=FB.week*.8?'var(--amber)':'var(--green)'}"></i></div><div class="mute">Dépensé ${F(FB.weekSpent)} sur ${F(FB.week)} cette semaine · saisis-les en « Dépense libre »</div>`:''}
+  <details style="margin-top:6px"><summary style="min-height:36px;font-size:14px">D'où vient ce chiffre</summary><div class="mute" style="line-height:1.7">
+  Entrées du mois (ta part) <b class="num">${F(FB.inc)}</b><br>− charges, épargne et dépenses prévues <b class="num">${F(FB.need)}</b><br>− échéances ponctuelles du mois <b class="num">${F(FB.ech)}</b><br>= marge libre du mois <b class="num ${FB.marge<0?'out':''}">${F(FB.marge)}</b>${FB.marge<0?` : il manque ${F(-FB.marge)}, donc 0 de largesse`:''}<br>
+  ${isCur?`− déjà dépensé en libre avant cette semaine <b class="num">${F(FB.spent-FB.weekSpent)}</b><br>÷ ${FB.weeks} semaine(s) restante(s) = <b class="num">${F(FB.week)}</b> par semaine`:`Dépensé en libre ce mois : <b class="num">${F(FB.spent)}</b>`}</div></details></div>`;
+  if(isCur)h+=`<div class="card" style="margin-top:12px"><div class="row"><b>Nourriture, transport, divers</b><span class="num">${F(ws)} / ${F(wb)}</span></div>
   <div class="bar"><i style="width:${pct(ws,wb)}%;background:${ws>wb?'var(--red)':ws>=wb*.8?'var(--amber)':'var(--green)'}"></i></div>
-  <div class="mute">${wl>=0?`Reste ${F(wl)}, soit ${F(wl/daysLeft)} par jour jusqu'à dimanche`:'Dépassement : '+F(-wl)} · nourriture, transport, divers</div></div>`;
+  <div class="mute">Cette semaine, dans leurs enveloppes${wl>=0?` · reste ${F(wl)}, soit ${F(wl/daysLeft)} par jour`:' · dépassement '+F(-wl)}</div></div>`;
   if(ot)h+=`<div class="card" style="margin-top:12px"><div class="row"><b>Où est parti l'argent</b><span class="num">${F(ot)}</span></div><div class="stack">${oe.map(([k,v])=>`<i title="${esc(k)}" style="width:${v/ot*100}%;background:${col(k)}"></i>`).join('')}</div><div class="leg">${oe.slice(0,8).map(([k,v])=>`<span><span class="dot" style="background:${col(k)}"></span>${esc(k)} <b class="num">${Math.round(v/ot*100)} %</b></span>`).join('')}</div></div>`;
   h+=`<h2>Enveloppes : où va chaque franc digital</h2><div class="card">${A.rows.map(r=>`<div class="env"><div class="row"><span><span class="dot" style="background:${col(r.n)}"></span>${esc(r.n)} <span class="mute">${(r.pct*100).toLocaleString('fr-FR',{maximumFractionDigits:1})} %</span></span><span class="num ${r.left<0?'out':''}">${F(r.left)}</span></div>
   <div class="bar"><i style="width:${pct(r.alloc,r.a)}%;background:${col(r.n)}"></i></div>
@@ -661,8 +680,8 @@ document.addEventListener('click',e=>{
       const pt=C.part(S,t),s=C.split(S,C.ym(t.d),pt.net).sort((x,y)=>y.v-x.v);
       toast((nf.newCl?'Client « '+nf.newCl+' » ajouté. ':'')+(t.p?'Lié à « '+pubName(t.p)+' ». ':'')+(pt.fb?F(pt.fb)+' pour Facebook. ':'')+F(pt.net)+' réparti : '+s.slice(0,4).map(x=>x.n+' '+F(x.v)).join(', ')+'…');
     }else if(t.m==='perso'&&t.k==='out'){
-      const wb=C.weeklyBudget(S),ws=C.weekSpent(S,tx(),today());
-      toast(ws>wb?'Attention : budget de la semaine dépassé de '+F(ws-wb):'Enregistré');
+      const FB=C.freeBudget(S,tx(),ech,C.ym(today()),today());
+      toast(t.c==='Dépense libre'?(FB.left<0?'Attention : budget libre de la semaine dépassé de '+F(-FB.left):'Il te reste '+F(FB.left)+' de budget libre cette semaine'):'Enregistré');
     }else toast('Enregistré');
     return;
   }
