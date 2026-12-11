@@ -336,11 +336,34 @@ const FIX1=[['2026-12-04','in','Autre entrée',50000,'Solde actuel','Solde de d�
  ['2026-12-10','in','Autre entrée',950000,'Construction','Construction'],['2026-12-10','out','Autre sortie',500000,'Avance clôture','Construction'],
  ['2026-12-10','out','Divers / loisirs',15000,'Pari sportif','Paris sportif'],['2026-12-10','in','Autre entrée',17000,'Betclic','Paris sportif'],
  ['2026-12-10','out','Nourriture',13000,'Domaine et hébergement Queen immobilier','Domaine et hébergement']];
+const addCat=(k,n)=>{if(!(S[k]||[]).includes(n))S[k]=[...(S[k]||[]),n]};
+function fixTx(t){const f=FIX1.find(([d,k,c,a,n])=>t.m==='perso'&&t.d===d&&t.k===k&&t.c===c&&t.a===a&&t.n===n);if(f)t.c=f[5];return !!f}
+function fixCats(){addCat('catIn','Construction');addCat('catIn','Solde de départ');addCat('noRep','Construction');addCat('noRep','Solde de départ');addCat('catOut','Santé');addCat('catOut','Construction');addCat('catOut','Domaine et hébergement')}
 function migrate(){
-  if(S.fix1)return;const hit=new Set(),add=(k,n)=>{if(!(S[k]||[]).includes(n))S[k]=[...(S[k]||[]),n]};
-  FIX1.forEach(([d,k,c,a,n,to])=>{const t=(months[d.slice(0,7)]||[]).find(x=>x.m==='perso'&&x.d===d&&x.k===k&&x.c===c&&x.a===a&&x.n===n);if(t){t.c=to;hit.add(d.slice(0,7))}});
-  add('catIn','Construction');add('catIn','Solde de départ');add('noRep','Construction');add('noRep','Solde de départ');add('catOut','Santé');add('catOut','Construction');add('catOut','Domaine et hébergement');
-  S.fix1=1;save('settings');hit.forEach(m=>save('m-'+m));
+  if(S.fix1)return;const hit=new Set();
+  tx().forEach(t=>{if(fixTx(t))hit.add(C.ym(t.d))});
+  fixCats();S.fix1=1;save('settings');hit.forEach(m=>save('m-'+m));
+}
+// CSV export of this app (Excel): adds its entries, skipping ones already here, and recreates the campaigns by name.
+function importCsv(text){
+  const rows=[];let row=[],f='',q=false;text=text.replace(/^\uFEFF/,'');
+  for(let i=0;i<text.length;i++){const ch=text[i];
+    if(q){if(ch==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=ch}
+    else if(ch==='"')q=true;else if(ch===';'){row.push(f);f=''}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&text[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f=''}else f+=ch}
+  if(f||row.length){row.push(f);rows.push(row)}
+  if(!rows.length||rows[0][0]!=='Date'||rows[0][3]!=='Catégorie')throw 0;
+  const key=t=>[t.d,t.m,t.k,t.c,t.a,t.n||''].join('|'),have=new Set(tx().map(key)),hit=new Set();let n=0,dup=0;
+  fixCats();
+  rows.slice(1).forEach(r=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(r[0]||'')||!(+r[4]>0))return;
+    const t={id:uid(),d:r[0],m:r[1]==='VTC'?'vtc':'perso',k:r[2]==='Entrée'?'in':'out',c:r[3]||'Autre sortie',a:Math.round(+r[4]),n:(r[5]||'').trim()};
+    fixTx(t);if(have.has(key(t))){dup++;return}have.add(key(t));
+    if(r[7]){let pb=pubs.find(x=>x.nom===r[7]);if(!pb){pb={id:uid(),nom:r[7],service:SERVICES.includes(r[6])?r[6]:SERVICES.includes(t.c)?t.c:SERVICES[0],plateforme:PLATF[0],type:'Autre',budget:0,debut:t.d,fin:''};pubs.push(pb);save('pubs')}
+      if(pb.debut>t.d)pb.debut=t.d;t.p=pb.id}
+    if(t.c==='Publicité')t.s=SERVICES.includes(r[6])?r[6]:(pubs.find(x=>x.id===t.p)||{}).service||SERVICES[0];
+    if(t.m==='perso'&&!cats('perso',t.k).includes(t.c))addCat(t.k==='in'?'catIn':'catOut',t.c);
+    (months[C.ym(t.d)]=months[C.ym(t.d)]||[]).push(t);hit.add(C.ym(t.d));n++});
+  hit.forEach(m=>{months[m].sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);save('m-'+m)});S.fix1=1;save('settings');
+  if(n)month=[...hit].sort().pop();tab='home';draw();toast(n+' saisie(s) importée(s)'+(dup?', '+dup+' déjà présente(s)':'')+'. Catégories reclassées d\'après les notes.');
 }
 const writing={},again={},dirty={};
 function docData(k){return k==='settings'?{v:S}:k==='clients'?{list:clients}:k==='plan'?{tasks}:k==='pubs'?{list:pubs}:k==='ech'?{list:ech}:k==='mc'?{list:mc}:{items:months[k.slice(2)]||[]}}
@@ -667,7 +690,7 @@ function setView(){
   h+=`<div class="card"><b>Digital</b>${n('page',S.prix.page,'Prix d\'une page')}${n('video',S.prix.video,'Vidéo (à partir de)')}${n('meta',S.prix.meta,'Pub Meta client : ta part (%)')}${n('bonus',S.prix.bonus,'Page : pub abonnés bonus')}${n('opages',S.obj.pages,'Objectif pages / mois')}${n('ovideos',S.obj.videos,'Objectif vidéos / mois')}${n('ometa',S.obj.meta,'Objectif budget Meta / mois')}</div>`;
   h+=`<div class="card"><b>VTC</b>${n('vjour',S.vtc.jour,'Recette prévue par jour')}${n('vblo',S.vtc.blocage,'Mois de blocage')}${n('vres',S.vtc.reserve,'Réserve entretien (% des recettes)')}<div class="set"><label for="vvis" style="margin:0;color:var(--ink)">Prochaine visite technique</label><input id="vvis" data-set="vvis" type="date" value="${S.vtc.visite||''}"></div><div class="set"><label for="vass" style="margin:0;color:var(--ink)">Fin de l'assurance du VTC</label><input id="vass" data-set="vass" type="date" value="${S.vtc.assur||''}"></div><div class="set"><label for="vdeb" style="margin:0;color:var(--ink)">Démarrage</label><input id="vdeb" data-set="vdeb" type="date" value="${S.vtc.debut}"></div></div>`;
   h+=`<div class="card"><b>Sauvegarde et export</b><p class="mute" style="margin:4px 0 10px">${esc(status)}</p>
-  <div class="chips"><button class="btn" data-exp="csv">Exporter (Excel, CSV)</button><button class="btn ghost" data-exp="json">Copie de sauvegarde</button><label class="btn ghost" style="display:inline-flex;align-items:center;margin:0;color:var(--blue)">Restaurer<input type="file" id="imp" accept=".json,application/json" hidden></label></div>
+  <div class="chips"><button class="btn" data-exp="csv">Exporter (Excel, CSV)</button><button class="btn ghost" data-exp="json">Copie de sauvegarde</button><label class="btn ghost" style="display:inline-flex;align-items:center;margin:0;color:var(--blue)">Restaurer (JSON ou CSV)<input type="file" id="imp" accept=".json,.csv,application/json,text/csv" hidden></label></div>
   <textarea id="expout" rows="5" hidden readonly style="margin-top:10px;font-size:13px"></textarea></div>`;
   return h;
 }
@@ -848,7 +871,8 @@ async function exportData(kind){
 }
 function importData(file){
   const r=new FileReader();
-  r.onload=()=>{try{const d=JSON.parse(r.result);if(d.app!=='monsuivi')throw 0;
+  r.onload=()=>{if(/^\uFEFF?Date;/.test(r.result)){try{importCsv(r.result)}catch(e){toast('Ce fichier CSV ne vient pas de Mon Suivi')}return}
+    try{const d=JSON.parse(r.result);if(d.app!=='monsuivi')throw 0;
     S=Object.assign(JSON.parse(JSON.stringify(DEF)),d.S);S.prix=Object.assign({},DEF.prix,S.prix);S.vtc=Object.assign({},DEF.vtc,S.vtc);S.charges.forEach(c=>{if(c.jour===undefined)c.jour=J10.includes(c.n)?10:0});months=d.months||{};clients=d.clients||[];tasks=d.tasks||[];pubs=d.pubs||[];ech=d.ech||[];mc=d.mc||[];
     ['settings','clients','plan','pubs','ech','mc',...Object.keys(months).map(m=>'m-'+m)].forEach(save);migrate();draw();toast('Sauvegarde restaurée')}catch(e){toast('Ce fichier n\'est pas une sauvegarde de Mon Suivi')}};
   r.readAsText(file);
