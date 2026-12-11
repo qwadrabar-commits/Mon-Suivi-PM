@@ -126,6 +126,7 @@ var CALC = (function(){
     var e=S.charges.map(function(c){return {n:c.n,a:+c.a||0}});
     e.push({n:'Épargne',a:+S.epargne||0});
     S.ponct.forEach(function(p){if(p.mois===month)e.push({n:p.n,a:+p.a||0})});
+    if(+S.paris>0)e.push({n:'Paris sportif',a:+S.paris,fixed:true}); // fixed: always the full amount, never cut
     return e;
   }
   // What part of a digital income is really yours (net, shared into envelopes) and what goes to Facebook (fb).
@@ -149,10 +150,12 @@ var CALC = (function(){
     var I=sum(mt.filter(function(t){return rep(S,t)}),function(t){return part(S,t).net});
     var p=(+S.salaire||0)/100,pu=(+S.urgence||0)/100,Ie=I*(1-p-pu);
     var sal={n:'Mon salaire',alloc:I*p,spent:sum(mt.filter(function(t){return t.k==='out'&&SAL.indexOf(t.c)>=0}),function(t){return t.a})};sal.left=sal.alloc-sal.spent;
+    // Fixed envelopes get their full amount first; the rest of the income is shared in proportion to the planned amounts.
+    var Fx=sum(env.filter(function(e){return e.fixed}),function(e){return e.a}),Tv=T-Fx,rest=Math.max(0,Ie-Fx);
     return {T:T,I:I,Ie:Ie,sal:sal,urg:I*pu,rows:env.map(function(e){
       var spent=sum(mt.filter(function(t){return t.k==='out'&&t.c===e.n}),function(t){return t.a});
-      var alloc=T?Ie*e.a/T:0;
-      return {n:e.n,a:e.a,pct:T?e.a/T:0,alloc:alloc,spent:spent,left:alloc-spent};
+      var alloc=e.fixed?e.a:Tv?rest*e.a/Tv:0;
+      return {n:e.n,a:e.a,fixed:!!e.fixed,pct:e.fixed||!Tv?0:e.a/Tv,alloc:alloc,spent:spent,left:alloc-spent};
     })};
   }
   function split(S,month,amount){var env=envelopes(S,month),T=sum(env,function(e){return e.a}),p=(+S.salaire||0)/100,pu=(+S.urgence||0)/100,r=amount*(1-p-pu);
@@ -293,6 +296,7 @@ const DEF={
   prix:{page:50000,video:15000,meta:35,bonus:5000},
   obj:{pages:2,videos:4,meta:50000},
   urgence:5,
+  paris:20000,
   catIn:[],catOut:['Santé'],noRep:[],
   vtc:{jour:20000,debut:'2027-01-01',blocage:3,reserve:10,visite:'',assur:''}
 };
@@ -456,10 +460,10 @@ function home(){
   <div class="row" style="margin-top:6px"><span>Épargne VTC bloquée <span class="mute">jusqu'au ${dLabel(VS.unlock)}</span></span><span class="num">${F(VS.saved)} / ${F(VS.goal)}</span></div><div class="bar"><i style="width:${pct(VS.saved,VS.goal)}%;background:var(--amber)"></i></div>
   <div class="row" style="margin-top:6px"><span>Fonds d'urgence <span class="mute">${+S.urgence||0} % des entrées</span></span><span class="num">${F(U.solde)}</span></div>
   <div class="mute">La caisse VTC bloquée devient ton épargne et ton fonds d'urgence principal. En attendant, le fonds d'urgence grossit à chaque entrée.</div></div>`;
-  h+=`<h2>Enveloppes : où va chaque franc gagné</h2><div class="card"><div class="env"><div class="row"><span><span class="dot" style="background:#16a34a"></span><b>Mon salaire</b> <span class="mute">${+S.salaire||0} % pris en premier</span></span><span class="num ${A.sal.left<0?'out':''}">${F(A.sal.left)}</span></div><div class="mute">Mis de côté ${F(A.sal.alloc)} · dépensé ${F(A.sal.spent)}</div></div><div class="env"><div class="row"><span><span class="dot" style="background:#dc2626"></span><b>Fonds d'urgence</b> <span class="mute">${+S.urgence||0} %</span></span><span class="num">${F(U.solde)}</span></div><div class="mute">Ce mois ${F(A.urg)} · solde cumulé ${F(U.solde)}${U.used?' · déjà utilisé '+F(U.used):''}</div></div>${A.rows.map(r=>`<div class="env"><div class="row"><span><span class="dot" style="background:${col(r.n)}"></span>${esc(r.n)} <span class="mute">${(r.pct*100).toLocaleString('fr-FR',{maximumFractionDigits:1})} %</span></span><span class="num ${r.left<0?'out':''}">${F(r.left)}</span></div>
+  h+=`<h2>Enveloppes : où va chaque franc gagné</h2><div class="card"><div class="env"><div class="row"><span><span class="dot" style="background:#16a34a"></span><b>Mon salaire</b> <span class="mute">${+S.salaire||0} % pris en premier</span></span><span class="num ${A.sal.left<0?'out':''}">${F(A.sal.left)}</span></div><div class="mute">Mis de côté ${F(A.sal.alloc)} · dépensé ${F(A.sal.spent)}</div></div><div class="env"><div class="row"><span><span class="dot" style="background:#dc2626"></span><b>Fonds d'urgence</b> <span class="mute">${+S.urgence||0} %</span></span><span class="num">${F(U.solde)}</span></div><div class="mute">Ce mois ${F(A.urg)} · solde cumulé ${F(U.solde)}${U.used?' · déjà utilisé '+F(U.used):''}</div></div>${A.rows.map(r=>`<div class="env"><div class="row"><span><span class="dot" style="background:${col(r.n)}"></span>${esc(r.n)} <span class="mute">${r.fixed?'fixe, chaque mois':(r.pct*100).toLocaleString('fr-FR',{maximumFractionDigits:1})+' %'}</span></span><span class="num ${r.left<0?'out':''}">${F(r.left)}</span></div>
   <div class="bar"><i style="width:${pct(r.alloc,r.a)}%;background:${col(r.n)}"></i></div>
   <div class="mute">Mis de côté ${F(r.alloc)} sur ${F(r.a)} · dépensé ${F(r.spent)}</div></div>`).join('')}</div>
-  <p class="mute">Le chiffre à droite est ce qui reste dans l'enveloppe : la part des revenus digital mise de côté, moins ce qui a déjà été dépensé.</p>`;
+  <p class="mute">Le chiffre à droite est ce qui reste dans l'enveloppe : la part de tes revenus mise de côté, moins ce qui a déjà été dépensé. Paris sportif reçoit toujours son budget complet en premier.</p>`;
   h+=`<h2>Mouvements perso</h2>`+txList(tx().filter(t=>t.m==='perso'&&C.ym(t.d)===month));
   return h;
 }
@@ -651,7 +655,7 @@ function setView(){
   let h=`<div class="top"><h1>Réglages</h1><button class="btn ghost" data-tab="home">Retour</button></div>`;
   h+=`<div class="card"><b>Charges mensuelles</b><div class="set j mute" style="font-size:13px"><span></span><span>Jour</span><span style="text-align:right">Montant</span></div>${S.charges.map((c,i)=>`<div class="set j"><label for="ch${i}" style="margin:0;color:var(--ink)">${esc(c.n)}${c.small?' <span class="mute">(semaine)</span>':''}</label><input data-set="cj${i}" inputmode="numeric" value="${c.jour||''}" placeholder="–" aria-label="Jour du mois"><input id="ch${i}" data-set="ch${i}" inputmode="decimal" value="${c.a}"></div>`).join('')}
   <div class="row" style="margin-top:8px"><b>Total charges</b><span class="num">${F(C.chargesTotal(S))}</span></div>
-  ${n('epargne',S.epargne,'Épargne')}${n('salaire',S.salaire??10,'Mon salaire (% de chaque entrée)')}${n('urgence',S.urgence??5,'Fonds d\'urgence (% de chaque entrée)')}
+  ${n('epargne',S.epargne,'Épargne')}${n('salaire',S.salaire??10,'Mon salaire (% de chaque entrée)')}${n('urgence',S.urgence??5,'Fonds d\'urgence (% de chaque entrée)')}${n('paris',S.paris??20000,'Paris sportif : budget fixe / mois')}
   <div class="row"><b>Objectif du mois</b><span class="num">${F(C.chargesTotal(S)+ +S.epargne)}</span></div>
   <div class="row mute"><span>Petites dépenses par semaine</span><span class="num">${F(C.weeklyBudget(S))}</span></div></div>`;
   h+=`<div class="card"><b>Dépenses ponctuelles</b><p class="mute" style="margin:4px 0">Ajoutées à l'objectif du mois indiqué.</p>${S.ponct.map((p,i)=>`<div class="set" style="grid-template-columns:1fr 6.5em 7em"><span>${esc(p.n)}</span><input data-set="pa${i}" inputmode="numeric" value="${p.a}" aria-label="Montant"><input data-set="pm${i}" value="${p.mois}" aria-label="Mois AAAA-MM"></div>`).join('')}</div>`;
@@ -755,7 +759,7 @@ document.addEventListener('click',e=>{
     if(linkable(form)){const pb=pubs.find(x=>x.id===form.p);if(pb)t.p=pb.id;if(t.c==='Publicité')t.s=pb?pb.service:(form.s||SERVICES[0])}
     const nf=form;putTx(t,form.old);form=null;drawSheet();month=C.ym(t.d);draw();
     if(C.rep(S,t)){
-      const pt=C.part(S,t),s=C.split(S,C.ym(t.d),pt.net).sort((x,y)=>y.v-x.v);
+      const pt=C.part(S,t),mm=C.ym(t.d),A1=C.allocate(S,tx(),mm),A0=C.allocate(S,tx().filter(x=>x.id!==t.id),mm),s=[{n:'Mon salaire',v:A1.sal.alloc-A0.sal.alloc},{n:"Fonds d'urgence",v:A1.urg-A0.urg},...A1.rows.map((r,i)=>({n:r.n,v:r.alloc-A0.rows[i].alloc}))].filter(x=>x.v>0.5).sort((x,y)=>y.v-x.v);
       toast((nf.newCl?'Client « '+nf.newCl+' » ajouté. ':'')+(t.p?'Lié à « '+pubName(t.p)+' ». ':'')+(pt.fb?F(pt.fb)+' pour Facebook. ':'')+F(pt.net)+' réparti : '+s.slice(0,4).map(x=>x.n+' '+F(x.v)).join(', ')+'…');
     }else if(t.m==='perso'&&t.k==='out'){
       const FB=C.freeBudget(S,tx(),ech,C.ym(today()),today());
@@ -795,6 +799,7 @@ document.addEventListener('change',e=>{
     else if(k.startsWith('pa'))S.ponct[+k.slice(2)].a=num(v);
     else if(k.startsWith('pm')){if(/^\d{4}-\d{2}$/.test(v))S.ponct[+k.slice(2)].mois=v;else{toast('Mois au format AAAA-MM, ex. 2027-01');draw();return}}
     else if(k==='epargne')S.epargne=num(v);
+    else if(k==='paris')S.paris=num(v);
     else if(k==='urgence')S.urgence=Math.min(50,Math.max(0,+String(v).replace(',','.')||0));
     else if(k==='salaire')S.salaire=Math.min(90,Math.max(0,+String(v).replace(',','.')||0));
     else if(k==='page')S.prix.page=num(v);else if(k==='bonus')S.prix.bonus=num(v);else if(k==='video')S.prix.video=num(v);
