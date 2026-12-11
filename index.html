@@ -261,7 +261,21 @@ var CALC = (function(){
     var saved=sum(v.filter(function(t){return t.k==='in'}),function(t){return t.a})-sum(v.filter(function(t){return t.k==='out'}),function(t){return t.a});
     return {goal:goal,saved:saved,unlock:unlock};
   }
-  return {rep:rep,urgence:urgence,vtcSavings:vtcSavings,freeBudget:freeBudget,rankPubs:rankPubs,chargeDues:chargeDues,echStatus:echStatus,echDue:echDue,clientStats:clientStats,part:part,fbBills:fbBills,adStats:adStats,pubStats:pubStats,serviceStats:serviceStats,DIG_IN:DIG_IN,ds:ds,pd:pd,ym:ym,monday:monday,addDays:addDays,addMonths:addMonths,sum:sum,chargesTotal:chargesTotal,envelopes:envelopes,allocate:allocate,split:split,weeklyBudget:weeklyBudget,weekSpent:weekSpent,monthTotals:monthTotals,weekdays:weekdays,vtc:vtc};
+  // Income of the month by activity. Digital = your part (the client's ad money for Facebook is not yours).
+  // Betting: winnings, minus the month's stakes for the result. Other = every other perso income. VTC = cash box takings.
+  function incomes(S,tx,month){
+    var mt=tx.filter(function(t){return ym(t.d)===month&&t.k==='in'});
+    var per=mt.filter(function(t){return t.m==='perso'});
+    var dig=sum(per.filter(function(t){return DIG_IN.indexOf(t.c)>=0}),function(t){return part(S,t).net});
+    var bet=sum(per.filter(function(t){return t.c==='Paris sportif'}),function(t){return t.a});
+    var oth=per.filter(function(t){return DIG_IN.indexOf(t.c)<0&&t.c!=='Paris sportif'});
+    var vtc=sum(mt.filter(function(t){return t.m==='vtc'}),function(t){return t.a});
+    var mises=sum(tx.filter(function(t){return ym(t.d)===month&&t.m==='perso'&&t.k==='out'&&t.c==='Paris sportif'}),function(t){return t.a});
+    var autre=sum(oth,function(t){return t.a});
+    return {total:dig+bet+autre+vtc,dig:dig,bet:bet,mises:mises,betNet:bet-mises,autre:autre,
+      autreNonRep:sum(oth.filter(function(t){return !rep(S,t)}),function(t){return t.a}),vtc:vtc};
+  }
+  return {incomes:incomes,rep:rep,urgence:urgence,vtcSavings:vtcSavings,freeBudget:freeBudget,rankPubs:rankPubs,chargeDues:chargeDues,echStatus:echStatus,echDue:echDue,clientStats:clientStats,part:part,fbBills:fbBills,adStats:adStats,pubStats:pubStats,serviceStats:serviceStats,DIG_IN:DIG_IN,ds:ds,pd:pd,ym:ym,monday:monday,addDays:addDays,addMonths:addMonths,sum:sum,chargesTotal:chargesTotal,envelopes:envelopes,allocate:allocate,split:split,weeklyBudget:weeklyBudget,weekSpent:weekSpent,monthTotals:monthTotals,weekdays:weekdays,vtc:vtc};
 })();
 if(typeof module!=='undefined')module.exports=CALC;
 </script>
@@ -361,7 +375,7 @@ function putTx(t,old){
 function delTx(t){const m=C.ym(t.d);months[m]=(months[m]||[]).filter(x=>x.id!==t.id);save('m-'+m)}
 function cats(m,k){
   if(m==='vtc')return k==='in'?VTC_IN:VTC_OUT;
-  return [...new Set(k==='in'?[...SERVICES,'Autre entrée',...(S.catIn||[])]:[...S.charges.map(c=>c.n),'Épargne',...S.ponct.map(p=>p.n),...(S.catOut||[]),'Mon salaire',"Fonds d'urgence",'Publicité','Paiement Facebook',...ECH_CATS,'Autre sortie'])];
+  return [...new Set(k==='in'?[...SERVICES,'Paris sportif','Autre entrée',...(S.catIn||[])]:[...S.charges.map(c=>c.n),'Épargne',...S.ponct.map(p=>p.n),...(S.catOut||[]),'Mon salaire',"Fonds d'urgence",'Publicité','Paiement Facebook','Paris sportif',...ECH_CATS,'Autre sortie'])];
 }
 function quick(c){
   if(c==='Création de page')return[S.prix.page,S.prix.page*2];
@@ -405,6 +419,10 @@ function home(){
   {const r=[['Visite technique',VV.visite],['Assurance du VTC',VV.assur]].filter(x=>x[1]&&x[1].days<=30);if(r.length)h+=`<div class="alert amb">${r.map(x=>x[0]+(x[1].days<0?' dépassée depuis '+(-x[1].days)+' j':' dans '+x[1].days+' j')+' ('+dLabel(x[1].date)+')').join(' · ')}</div>`}
   if(isCur&&FB.left<0)h+=`<div class="alert red">« Mon salaire » de la semaine dépassé de ${F(-FB.left)}. Plus de plaisirs jusqu'à lundi.</div>`;
   if(isCur&&ws>wb)h+=`<div class="alert amb">Nourriture, transport et divers : ${F(ws)} cette semaine pour ${F(wb)} prévus.</div>`;
+  {const R=C.incomes(S,tx(),month),rows=[['Digital (ta part)',R.dig,'#0a5cff',''],['Paris sportifs',R.bet,'#e0367a',R.mises?'Mises '+F(R.mises)+' · résultat '+(R.betNet>=0?'+':'−')+F(Math.abs(R.betNet)):''],['Autres activités',R.autre,'#0d9488',R.autreNonRep?'dont '+F(R.autreNonRep)+' non répartis':''],['VTC (caisse)',R.vtc,'#ea6a0c','']];
+  h+=`<div class="card"><div class="mute">Revenu général du mois, tout confondu</div><div class="num" style="font-size:34px;font-weight:800;margin:2px 0 6px">${F(R.total)}</div>
+  <div class="bar" aria-hidden="true" style="height:12px">${rows.map(r=>`<i style="width:${pct(r[1],R.total)}%;background:${r[2]}"></i>`).join('')}</div>
+  ${rows.map(r=>`<div class="env"><div class="row"><span><span class="dot" style="background:${r[2]}"></span>${r[0]} <span class="mute">${R.total?Math.round(r[1]/R.total*100):0} %</span></span><span class="num in">${F(r[1])}</span></div>${r[3]?`<div class="mute">${r[3]}</div>`:''}</div>`).join('')}</div>`;}
   h+=`<div class="card hero"><div class="mute">Revenus du mois répartis (ta part)</div><div class="big">${F(A.I)}</div>
   <div class="bar" aria-hidden="true">${A.rows.map((r,i)=>`<i style="width:${A.T?Math.min(r.alloc,r.a)/A.T*100:0}%;background:${colors[i%5]}"></i>`).join('')}</div>
   <div class="row mute"><span>Objectif ${F(A.T)}</span><span>${A.Ie>=A.T?'Objectif atteint':'Il manque '+F(A.T-A.Ie)}</span></div></div>`;
@@ -626,7 +644,7 @@ function setView(){
   h+=`<div class="card"><b>Dépenses ponctuelles</b><p class="mute" style="margin:4px 0">Ajoutées à l'objectif du mois indiqué.</p>${S.ponct.map((p,i)=>`<div class="set" style="grid-template-columns:1fr 6.5em 7em"><span>${esc(p.n)}</span><input data-set="pa${i}" inputmode="numeric" value="${p.a}" aria-label="Montant"><input data-set="pm${i}" value="${p.mois}" aria-label="Mois AAAA-MM"></div>`).join('')}</div>`;
   {const chipX=(n,k)=>`<button class="chip" data-cdel="${k}:${esc(n)}" aria-label="Retirer ${esc(n)}">${esc(n)} ×</button>`;
   h+=`<div class="card"><b>Mes catégories</b><p class="mute" style="margin:4px 0">Ajoute-en depuis + avec « Nouvelle catégorie ». Les anciennes saisies gardent leur catégorie si tu la retires.</p>
-  <div style="margin-top:8px"><b style="font-size:15px">Entrées</b></div>${['Autre entrée',...(S.catIn||[])].map(n=>`<div class="set"><label style="margin:0;color:var(--ink);display:flex;gap:8px;align-items:center"><input type="checkbox" data-crep="${esc(n)}" ${(S.noRep||[]).includes(n)?'':'checked'} style="width:22px;height:22px"> ${esc(n)}</label>${n==='Autre entrée'?'<span></span>':`<button class="chip" data-cdel="in:${esc(n)}" aria-label="Retirer ${esc(n)}">Retirer</button>`}</div>`).join('')}
+  <div style="margin-top:8px"><b style="font-size:15px">Entrées</b></div>${['Paris sportif','Autre entrée',...(S.catIn||[])].map(n=>`<div class="set"><label style="margin:0;color:var(--ink);display:flex;gap:8px;align-items:center"><input type="checkbox" data-crep="${esc(n)}" ${(S.noRep||[]).includes(n)?'':'checked'} style="width:22px;height:22px"> ${esc(n)}</label>${n==='Autre entrée'||n==='Paris sportif'?'<span></span>':`<button class="chip" data-cdel="in:${esc(n)}" aria-label="Retirer ${esc(n)}">Retirer</button>`}</div>`).join('')}
   <div class="mute">Coché = réparti dans Mon salaire, fonds d'urgence et enveloppes. Les entrées digitales sont toujours réparties, la caisse VTC jamais.</div>
   <div style="margin-top:10px"><b style="font-size:15px">Dépenses</b></div><div class="chips">${(S.catOut||[]).map(n=>chipX(n,'out')).join('')||'<span class="mute">Aucune</span>'}</div></div>`;}
   h+=`<div class="card"><b>Digital</b>${n('page',S.prix.page,'Prix d\'une page')}${n('video',S.prix.video,'Vidéo (à partir de)')}${n('meta',S.prix.meta,'Pub Meta client : ta part (%)')}${n('bonus',S.prix.bonus,'Page : pub abonnés bonus')}${n('opages',S.obj.pages,'Objectif pages / mois')}${n('ovideos',S.obj.videos,'Objectif vidéos / mois')}${n('ometa',S.obj.meta,'Objectif budget Meta / mois')}</div>`;
