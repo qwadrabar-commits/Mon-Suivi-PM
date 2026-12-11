@@ -268,12 +268,13 @@ var CALC = (function(){
     var per=mt.filter(function(t){return t.m==='perso'});
     var dig=sum(per.filter(function(t){return DIG_IN.indexOf(t.c)>=0}),function(t){return part(S,t).net});
     var bet=sum(per.filter(function(t){return t.c==='Paris sportif'}),function(t){return t.a});
-    var oth=per.filter(function(t){return DIG_IN.indexOf(t.c)<0&&t.c!=='Paris sportif'});
+    var oth=per.filter(function(t){return DIG_IN.indexOf(t.c)<0&&t.c!=='Paris sportif'&&rep(S,t)});
+    var hors=sum(per.filter(function(t){return !rep(S,t)}),function(t){return t.a});
     var vtc=sum(mt.filter(function(t){return t.m==='vtc'}),function(t){return t.a});
     var mises=sum(tx.filter(function(t){return ym(t.d)===month&&t.m==='perso'&&t.k==='out'&&t.c==='Paris sportif'}),function(t){return t.a});
     var autre=sum(oth,function(t){return t.a});
     return {total:dig+bet+autre+vtc,dig:dig,bet:bet,mises:mises,betNet:bet-mises,autre:autre,
-      autreNonRep:sum(oth.filter(function(t){return !rep(S,t)}),function(t){return t.a}),vtc:vtc};
+      hors:hors,vtc:vtc};
   }
   return {incomes:incomes,rep:rep,urgence:urgence,vtcSavings:vtcSavings,freeBudget:freeBudget,rankPubs:rankPubs,chargeDues:chargeDues,echStatus:echStatus,echDue:echDue,clientStats:clientStats,part:part,fbBills:fbBills,adStats:adStats,pubStats:pubStats,serviceStats:serviceStats,DIG_IN:DIG_IN,ds:ds,pd:pd,ym:ym,monday:monday,addDays:addDays,addMonths:addMonths,sum:sum,chargesTotal:chargesTotal,envelopes:envelopes,allocate:allocate,split:split,weeklyBudget:weeklyBudget,weekSpent:weekSpent,monthTotals:monthTotals,weekdays:weekdays,vtc:vtc};
 })();
@@ -325,6 +326,18 @@ const pct=(a,b)=>b>0?Math.max(0,Math.min(100,a/b*100)):0;
 // ---------- storage: local copy always, online copy (artifact db) when available ----------
 function local(){try{localStorage.setItem(LS,JSON.stringify({S,months,clients,tasks,pubs,ech,mc}))}catch(e){}}
 try{const d=JSON.parse(localStorage.getItem(LS)||'null');if(d){S=Object.assign(S,d.S);S.prix=Object.assign({},DEF.prix,S.prix);S.vtc=Object.assign({},DEF.vtc,S.vtc);S.charges.forEach(c=>{if(c.jour===undefined)c.jour=J10.includes(c.n)?10:0});months=d.months||{};clients=d.clients||[];tasks=d.tasks||[];pubs=d.pubs||[];ech=d.ech||[];mc=d.mc||[]}}catch(e){}
+// One-time fix (11 déc. 2026): entries saved before custom categories existed, reclassified from their notes.
+const FIX1=[['2026-12-04','in','Autre entrée',50000,'Solde actuel','Solde de départ'],['2026-12-05','out','Autre sortie',2500,'3 bières achètes','Divers / loisirs'],
+ ['2026-12-07','out','Dépenses enfant',20000,'Maladie : Examen et consultation 10k médicament 10k','Santé'],['2026-12-09','out','Nourriture',5900,'Santé','Santé'],
+ ['2026-12-10','in','Autre entrée',950000,'Construction','Construction'],['2026-12-10','out','Autre sortie',500000,'Avance clôture','Construction'],
+ ['2026-12-10','out','Divers / loisirs',15000,'Pari sportif','Paris sportif'],['2026-12-10','in','Autre entrée',17000,'Betclic','Paris sportif'],
+ ['2026-12-10','out','Nourriture',13000,'Domaine et hébergement Queen immobilier','Domaine et hébergement']];
+function migrate(){
+  if(S.fix1)return;const hit=new Set(),add=(k,n)=>{if(!(S[k]||[]).includes(n))S[k]=[...(S[k]||[]),n]};
+  FIX1.forEach(([d,k,c,a,n,to])=>{const t=(months[d.slice(0,7)]||[]).find(x=>x.m==='perso'&&x.d===d&&x.k===k&&x.c===c&&x.a===a&&x.n===n);if(t){t.c=to;hit.add(d.slice(0,7))}});
+  add('catIn','Construction');add('catIn','Solde de départ');add('noRep','Construction');add('noRep','Solde de départ');add('catOut','Santé');add('catOut','Construction');add('catOut','Domaine et hébergement');
+  S.fix1=1;save('settings');hit.forEach(m=>save('m-'+m));
+}
 const writing={},again={},dirty={};
 function docData(k){return k==='settings'?{v:S}:k==='clients'?{list:clients}:k==='plan'?{tasks}:k==='pubs'?{list:pubs}:k==='ech'?{list:ech}:k==='mc'?{list:mc}:{items:months[k.slice(2)]||[]}}
 async function save(k){
@@ -362,7 +375,7 @@ async function connect(){
         else if(k==='mc')mc=v.list||[];
         else if(k.startsWith('m-'))months[k.slice(2)]=v.items||[];
       });
-      if(changed){local();safeDraw()}else if(!snap.metadata.fromCache)drawStatus();
+      if(changed){migrate();local();safeDraw()}else if(!snap.metadata.fromCache)drawStatus();
     },()=>{clearTimeout(t);status='Sauvegarde en ligne indisponible, gardée sur cet appareil';drawStatus()});
   }catch(e){}
 }
@@ -419,8 +432,8 @@ function home(){
   {const r=[['Visite technique',VV.visite],['Assurance du VTC',VV.assur]].filter(x=>x[1]&&x[1].days<=30);if(r.length)h+=`<div class="alert amb">${r.map(x=>x[0]+(x[1].days<0?' dépassée depuis '+(-x[1].days)+' j':' dans '+x[1].days+' j')+' ('+dLabel(x[1].date)+')').join(' · ')}</div>`}
   if(isCur&&FB.left<0)h+=`<div class="alert red">« Mon salaire » de la semaine dépassé de ${F(-FB.left)}. Plus de plaisirs jusqu'à lundi.</div>`;
   if(isCur&&ws>wb)h+=`<div class="alert amb">Nourriture, transport et divers : ${F(ws)} cette semaine pour ${F(wb)} prévus.</div>`;
-  {const R=C.incomes(S,tx(),month),rows=[['Digital (ta part)',R.dig,'#0a5cff',''],['Paris sportifs',R.bet,'#e0367a',R.mises?'Mises '+F(R.mises)+' · résultat '+(R.betNet>=0?'+':'−')+F(Math.abs(R.betNet)):''],['Autres activités',R.autre,'#0d9488',R.autreNonRep?'dont '+F(R.autreNonRep)+' non répartis':''],['VTC (caisse)',R.vtc,'#ea6a0c','']];
-  h+=`<div class="card"><div class="mute">Revenu général du mois, tout confondu</div><div class="num" style="font-size:34px;font-weight:800;margin:2px 0 6px">${F(R.total)}</div>
+  {const R=C.incomes(S,tx(),month),rows=[['Digital (ta part)',R.dig,'#0a5cff',''],['Paris sportifs',R.bet,'#e0367a',R.mises?'Mises '+F(R.mises)+' · résultat '+(R.betNet>=0?'+':'−')+F(Math.abs(R.betNet)):''],['Autres activités',R.autre,'#0d9488',''],['VTC (caisse)',R.vtc,'#ea6a0c','']];
+  h+=`<div class="card"><div class="mute">Revenu général du mois, tout confondu</div><div class="num" style="font-size:34px;font-weight:800;margin:2px 0 6px">${F(R.total)}</div>${R.hors?`<div class="mute" style="margin-bottom:4px">Hors revenus : ${F(R.hors)} reçus mais non répartis (solde de départ, argent d'un chantier…)</div>`:''}
   <div class="bar" aria-hidden="true" style="height:12px">${rows.map(r=>`<i style="width:${pct(r[1],R.total)}%;background:${r[2]}"></i>`).join('')}</div>
   ${rows.map(r=>`<div class="env"><div class="row"><span><span class="dot" style="background:${r[2]}"></span>${r[0]} <span class="mute">${R.total?Math.round(r[1]/R.total*100):0} %</span></span><span class="num in">${F(r[1])}</span></div>${r[3]?`<div class="mute">${r[3]}</div>`:''}</div>`).join('')}</div>`;}
   h+=`<div class="card hero"><div class="mute">Revenus du mois répartis (ta part)</div><div class="big">${F(A.I)}</div>
@@ -832,11 +845,11 @@ function importData(file){
   const r=new FileReader();
   r.onload=()=>{try{const d=JSON.parse(r.result);if(d.app!=='monsuivi')throw 0;
     S=Object.assign(JSON.parse(JSON.stringify(DEF)),d.S);S.prix=Object.assign({},DEF.prix,S.prix);S.vtc=Object.assign({},DEF.vtc,S.vtc);S.charges.forEach(c=>{if(c.jour===undefined)c.jour=J10.includes(c.n)?10:0});months=d.months||{};clients=d.clients||[];tasks=d.tasks||[];pubs=d.pubs||[];ech=d.ech||[];mc=d.mc||[];
-    ['settings','clients','plan','pubs','ech','mc',...Object.keys(months).map(m=>'m-'+m)].forEach(save);draw();toast('Sauvegarde restaurée')}catch(e){toast('Ce fichier n\'est pas une sauvegarde de Mon Suivi')}};
+    ['settings','clients','plan','pubs','ech','mc',...Object.keys(months).map(m=>'m-'+m)].forEach(save);migrate();draw();toast('Sauvegarde restaurée')}catch(e){toast('Ce fichier n\'est pas une sauvegarde de Mon Suivi')}};
   r.readAsText(file);
 }
 
-draw();connect();
+migrate();draw();connect();
 // Standalone install: offline cache and storage that the system keeps.
 try{if(!window.claude&&(location.protocol==='https:'||location.hostname==='localhost')&&'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
 }
