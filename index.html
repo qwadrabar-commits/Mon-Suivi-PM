@@ -36,7 +36,7 @@ h2{font-size:19px;margin:26px 0 10px;font-weight:800;letter-spacing:-.01em}
 .card{background:var(--card);border-radius:18px;padding:16px;margin-bottom:12px}
 .hero{background:linear-gradient(135deg,var(--acc),color-mix(in srgb,var(--acc) 70%,#000));color:#fff;box-shadow:0 8px 22px color-mix(in srgb,var(--acc) 30%,transparent)}
 body{--acc:#0a5cff}
-body[data-tab=dig]{--acc:#7a3cf0}body[data-tab=cli]{--acc:#0d9488}body[data-tab=pub]{--acc:#e0367a}body[data-tab=mc]{--acc:#2563eb}body[data-tab=ech]{--acc:#ea6a0c}body[data-tab=vtc]{--acc:#d99a00}body[data-tab=plan]{--acc:#1f9a52}body[data-tab=set]{--acc:#475569}
+body[data-tab=dig]{--acc:#7a3cf0}body[data-tab=cli]{--acc:#0d9488}body[data-tab=pub]{--acc:#e0367a}body[data-tab=mc]{--acc:#2563eb}body[data-tab=ech]{--acc:#ea6a0c}body[data-tab=vtc]{--acc:#d99a00}body[data-tab=plan]{--acc:#1f9a52}body[data-tab=set]{--acc:#475569}body[data-tab=proj]{--acc:#0f766e}
 h1{color:var(--acc)}
 .dot{display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:7px;vertical-align:1px;flex:none}
 .leg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;margin-top:8px}
@@ -296,6 +296,7 @@ const DEF={
   prix:{page:50000,video:15000,meta:35,bonus:5000},
   obj:{pages:2,videos:4,meta:50000},
   urgence:5,
+  projets:[],catPIn:[],catPOut:[],
   paris:20000,
   catIn:[],catOut:['Santé'],noRep:[],
   vtc:{jour:20000,debut:'2027-01-01',blocage:3,reserve:10,visite:'',assur:''}
@@ -308,6 +309,7 @@ const ACTIONS={'Création de page':'Publier 3 réalisations par semaine en statu
 const VERD={na:['','Aucune dépense de pub saisie : ajoute-la avec + pour mesurer.'],bad:['out','Pas rentable : la pub coûte plus qu\'elle ne rapporte. Change le visuel, le ciblage ou l\'offre, ou arrête-la.'],ok:['','Rentable mais juste : teste un autre visuel ou un autre public avant d\'augmenter.'],good:['in','Efficace : chaque franc rapporte au moins 2 F. Tu peux augmenter le budget.']};
 const STATUTS=['Devis envoyé','En cours','Payé','Perdu'];
 const ECH_CATS=['Cotisation familiale','Remboursement crédit','Tontine','Soutien famille / ami','Autre échéance'];
+const PJ_IN=['Fonds reçus','Autre entrée projet'],PJ_OUT=['Matériaux',"Main-d'œuvre",'Avance','Transport','Autre dépense'];
 const VTC_IN=['Recette','Autre entrée VTC'],VTC_OUT=['Carburant','Entretien','Réparation','Lavage','Autre VTC'];
 const MOIS=['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
 const LS='monsuivi.v1';
@@ -338,11 +340,15 @@ const FIX1=[['2026-12-04','in','Autre entrée',50000,'Solde actuel','Solde de d�
  ['2026-12-10','out','Nourriture',13000,'Domaine et hébergement Queen immobilier','Domaine et hébergement']];
 const addCat=(k,n)=>{if(!(S[k]||[]).includes(n))S[k]=[...(S[k]||[]),n]};
 function fixTx(t){const f=FIX1.find(([d,k,c,a,n])=>t.m==='perso'&&t.d===d&&t.k===k&&t.c===c&&t.a===a&&t.n===n);if(f)t.c=f[5];return !!f}
-function fixCats(){addCat('catIn','Construction');addCat('catIn','Solde de départ');addCat('noRep','Construction');addCat('noRep','Solde de départ');addCat('catOut','Santé');addCat('catOut','Construction');addCat('catOut','Domaine et hébergement')}
+function fixCats(){addCat('catIn','Solde de départ');addCat('noRep','Solde de départ');addCat('catOut','Santé');addCat('catOut','Domaine et hébergement')}
+// Projects (e.g. a building site) live in their own box m='proj': never in personal income, spending or the split.
+const projId=nom=>{let x=(S.projets||[]).find(p=>p.nom.toLowerCase()===nom.toLowerCase());if(!x){x={id:uid(),nom,cree:today()};S.projets=[...(S.projets||[]),x]}return x.id};
+function toProj(t){if(t.m!=='perso'||t.c!=='Construction')return false;t.m='proj';t.pj=projId('Construction');t.c=t.k==='in'?'Fonds reçus':/avance/i.test(t.n||'')?'Avance':'Autre dépense';return true}
 function migrate(){
-  if(S.fix1)return;const hit=new Set();
-  tx().forEach(t=>{if(fixTx(t))hit.add(C.ym(t.d))});
-  fixCats();S.fix1=1;save('settings');hit.forEach(m=>save('m-'+m));
+  if(S.fix1&&S.fix2)return;const hit=new Set();
+  if(!S.fix1){tx().forEach(t=>{if(fixTx(t))hit.add(C.ym(t.d))});fixCats();S.fix1=1}
+  if(!S.fix2){tx().forEach(t=>{if(toProj(t))hit.add(C.ym(t.d))});['catIn','catOut','noRep'].forEach(k=>S[k]=(S[k]||[]).filter(x=>x!=='Construction'));S.fix2=1}
+  save('settings');hit.forEach(m=>save('m-'+m));
 }
 // CSV export of this app (Excel): adds its entries, skipping ones already here, and recreates the campaigns by name.
 function importCsv(text){
@@ -352,17 +358,18 @@ function importCsv(text){
     else if(ch==='"')q=true;else if(ch===';'){row.push(f);f=''}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&text[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f=''}else f+=ch}
   if(f||row.length){row.push(f);rows.push(row)}
   if(!rows.length||rows[0][0]!=='Date'||rows[0][3]!=='Catégorie')throw 0;
-  const key=t=>[t.d,t.m,t.k,t.c,t.a,t.n||''].join('|'),have=new Set(tx().map(key)),hit=new Set();let n=0,dup=0;
+  const key=t=>[t.d,t.m,t.pj||'',t.k,t.c,t.a,t.n||''].join('|'),have=new Set(tx().map(key)),hit=new Set();let n=0,dup=0;
   fixCats();
   rows.slice(1).forEach(r=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(r[0]||'')||!(+r[4]>0))return;
-    const t={id:uid(),d:r[0],m:r[1]==='VTC'?'vtc':'perso',k:r[2]==='Entrée'?'in':'out',c:r[3]||'Autre sortie',a:Math.round(+r[4]),n:(r[5]||'').trim()};
-    fixTx(t);if(have.has(key(t))){dup++;return}have.add(key(t));
+    const pjn=(/^Projet\s*:\s*(.+)$/.exec(r[1]||'')||[])[1];
+    const t={id:uid(),d:r[0],m:r[1]==='VTC'?'vtc':pjn?'proj':'perso',k:r[2]==='Entrée'?'in':'out',c:r[3]||'Autre sortie',a:Math.round(+r[4]),n:(r[5]||'').trim()};
+    if(pjn)t.pj=projId(pjn.trim());fixTx(t);toProj(t);if(have.has(key(t))){dup++;return}have.add(key(t));
     if(r[7]){let pb=pubs.find(x=>x.nom===r[7]);if(!pb){pb={id:uid(),nom:r[7],service:SERVICES.includes(r[6])?r[6]:SERVICES.includes(t.c)?t.c:SERVICES[0],plateforme:PLATF[0],type:'Autre',budget:0,debut:t.d,fin:''};pubs.push(pb);save('pubs')}
       if(pb.debut>t.d)pb.debut=t.d;t.p=pb.id}
     if(t.c==='Publicité')t.s=SERVICES.includes(r[6])?r[6]:(pubs.find(x=>x.id===t.p)||{}).service||SERVICES[0];
-    if(t.m==='perso'&&!cats('perso',t.k).includes(t.c))addCat(t.k==='in'?'catIn':'catOut',t.c);
+    if(t.m!=='vtc'&&!cats(t.m,t.k).includes(t.c))addCat(t.m==='proj'?(t.k==='in'?'catPIn':'catPOut'):(t.k==='in'?'catIn':'catOut'),t.c);
     (months[C.ym(t.d)]=months[C.ym(t.d)]||[]).push(t);hit.add(C.ym(t.d));n++});
-  hit.forEach(m=>{months[m].sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);save('m-'+m)});S.fix1=1;save('settings');
+  hit.forEach(m=>{months[m].sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);save('m-'+m)});S.fix1=1;S.fix2=1;save('settings');
   if(n)month=[...hit].sort().pop();tab='home';draw();toast(n+' saisie(s) importée(s)'+(dup?', '+dup+' déjà présente(s)':'')+'. Catégories reclassées d\'après les notes.');
 }
 const writing={},again={},dirty={};
@@ -413,8 +420,10 @@ function putTx(t,old){
   const m=C.ym(t.d);(months[m]=months[m]||[]).push(t);months[m].sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);save('m-'+m);
 }
 function delTx(t){const m=C.ym(t.d);months[m]=(months[m]||[]).filter(x=>x.id!==t.id);save('m-'+m)}
+const pjName=id=>((S.projets||[]).find(p=>p.id===id)||{nom:'Projet'}).nom;
 function cats(m,k){
   if(m==='vtc')return k==='in'?VTC_IN:VTC_OUT;
+  if(m==='proj')return [...new Set(k==='in'?[...PJ_IN,...(S.catPIn||[])]:[...PJ_OUT,...(S.catPOut||[])])];
   return [...new Set(k==='in'?[...SERVICES,'Paris sportif','Autre entrée',...(S.catIn||[])]:[...S.charges.map(c=>c.n),'Épargne',...S.ponct.map(p=>p.n),...(S.catOut||[]),'Mon salaire',"Fonds d'urgence",'Publicité','Paiement Facebook','Paris sportif',...ECH_CATS,'Autre sortie'])];
 }
 function quick(c){
@@ -430,8 +439,8 @@ function quick(c){
 function toast(msg){const el=document.getElementById('toast');el.textContent=msg;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>el.hidden=true,4200)}
 
 // ---------- views ----------
-const ICON={mc:'<path d="M4 4h16v12H8l-4 4z"/><path d="M9 9h6M9 12h4"/>',ech:'<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M8 14h3M8 17h6"/>',cli:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 010 7M18 14.8c1.9.8 3 2.6 3.5 5.2"/>',home:'<path d="M3 11l9-7 9 7v9H3z"/>',dig:'<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>',vtc:'<path d="M5 16V11l2-5h10l2 5v5M3 16h18v3H3zM7 19v2M17 19v2"/>',plan:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',pub:'<path d="M3 10v4h4l6 4V6L7 10zM16 9a4 4 0 010 6M19 6a8 8 0 010 12"/>',set:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>'};
-const TABS=[['home','Accueil'],['dig','Digital'],['cli','Clients'],['mc','Pubs clients'],['pub','Mes pubs'],['ech','À payer'],['vtc','VTC'],['plan','Planning']];
+const ICON={mc:'<path d="M4 4h16v12H8l-4 4z"/><path d="M9 9h6M9 12h4"/>',ech:'<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M8 14h3M8 17h6"/>',cli:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 010 7M18 14.8c1.9.8 3 2.6 3.5 5.2"/>',home:'<path d="M3 11l9-7 9 7v9H3z"/>',dig:'<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>',vtc:'<path d="M5 16V11l2-5h10l2 5v5M3 16h18v3H3zM7 19v2M17 19v2"/>',proj:'<path d="M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6"/>',plan:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',pub:'<path d="M3 10v4h4l6 4V6L7 10zM16 9a4 4 0 010 6M19 6a8 8 0 010 12"/>',set:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>'};
+const TABS=[['home','Accueil'],['dig','Digital'],['cli','Clients'],['mc','Pubs clients'],['pub','Mes pubs'],['ech','À payer'],['vtc','VTC'],['proj','Projets'],['plan','Planning']];
 function drawNav(){const nv=document.getElementById('nav');nv.innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${tab===k?'on':''}" aria-label="${l}"><svg viewBox="0 0 24 24">${ICON[k]}</svg>${l}</button>`).join('');const on=nv.querySelector('.on');if(on&&on.scrollIntoView)on.scrollIntoView({block:'nearest',inline:'nearest'})}
 function head(title,withMonth=true,gear=false){
   return `<div class="top"><h1>${title}</h1>${withMonth?`<div class="mon">${gear?'<button class="ib" data-tab="set" aria-label="Réglages">⚙︎</button>':''}<button class="ib" data-mon="-1" aria-label="Mois précédent">‹</button><span class="num" style="min-width:5.6em;text-align:center">${mShort(month)}</span><button class="ib" data-mon="1" aria-label="Mois suivant">›</button></div>`:''}</div>`;
@@ -460,7 +469,7 @@ function home(){
   if(isCur&&FB.left<0)h+=`<div class="alert red">« Mon salaire » de la semaine dépassé de ${F(-FB.left)}. Plus de plaisirs jusqu'à lundi.</div>`;
   if(isCur&&ws>wb)h+=`<div class="alert amb">Nourriture, transport et divers : ${F(ws)} cette semaine pour ${F(wb)} prévus.</div>`;
   {const R=C.incomes(S,tx(),month),rows=[['Digital (ta part)',R.dig,'#0a5cff',''],['Paris sportifs',R.bet,'#e0367a',R.mises?'Mises '+F(R.mises)+' · résultat '+(R.betNet>=0?'+':'−')+F(Math.abs(R.betNet)):''],['Autres activités',R.autre,'#0d9488',''],['VTC (caisse)',R.vtc,'#ea6a0c','']];
-  h+=`<div class="card"><div class="mute">Revenu général du mois, tout confondu</div><div class="num" style="font-size:34px;font-weight:800;margin:2px 0 6px">${F(R.total)}</div>${R.hors?`<div class="mute" style="margin-bottom:4px">Hors revenus : ${F(R.hors)} reçus mais non répartis (solde de départ, argent d'un chantier…)</div>`:''}
+  h+=`<div class="card"><div class="mute">Revenu général du mois, tout confondu</div><div class="num" style="font-size:34px;font-weight:800;margin:2px 0 6px">${F(R.total)}</div>${R.hors?`<div class="mute" style="margin-bottom:4px">Hors revenus : ${F(R.hors)} reçus mais non répartis (ex. solde de départ)</div>`:''}
   <div class="bar" aria-hidden="true" style="height:12px">${rows.map(r=>`<i style="width:${pct(r[1],R.total)}%;background:${r[2]}"></i>`).join('')}</div>
   ${rows.map(r=>`<div class="env"><div class="row"><span><span class="dot" style="background:${r[2]}"></span>${r[0]} <span class="mute">${R.total?Math.round(r[1]/R.total*100):0} %</span></span><span class="num in">${F(r[1])}</span></div>${r[3]?`<div class="mute">${r[3]}</div>`:''}</div>`).join('')}</div>`;}
   h+=`<div class="card hero"><div class="mute">Revenus du mois répartis (ta part)</div><div class="big">${F(A.I)}</div>
@@ -601,6 +610,19 @@ function mcView(){
   <p class="mute">Encaisser enregistre l'entrée « Commission Meta » : ${S.prix.meta} % répartis dans tes enveloppes, le reste va aux factures Facebook. Elle apparaît aussi sur la fiche du client.</p>`;
   return h;
 }
+function projView(){
+  let h=`<div class="top"><h1>Projets</h1></div><p class="mute" style="margin-top:0">L'argent d'un projet (chantier, achat groupé…) est suivi à part : il ne compte ni dans tes revenus, ni dans tes dépenses, ni dans la répartition.</p>`;
+  const P=S.projets||[];
+  h+=P.length?P.map(p=>{const l=tx().filter(t=>t.m==='proj'&&t.pj===p.id),i=C.sum(l.filter(t=>t.k==='in'),t=>t.a),o=C.sum(l.filter(t=>t.k==='out'),t=>t.a),by={};
+    l.filter(t=>t.k==='out').forEach(t=>by[t.c]=(by[t.c]||0)+t.a);
+    return `<div class="card"><div class="row"><b style="font-size:19px">${esc(p.nom)}</b><span class="num ${i-o<0?'out':''}" style="font-size:20px">${F(i-o)}</span></div><div class="mute">Reste en caisse du projet</div>
+    <div class="grid2" style="margin-top:10px"><div class="kpi"><span class="mute">Reçu</span><b class="in">${F(i)}</b></div><div class="kpi"><span class="mute">Dépensé</span><b class="out">${F(o)}</b></div></div>
+    ${o?`<div class="bar" aria-hidden="true">${Object.entries(by).map(([c,v])=>`<i style="width:${pct(v,o)}%;background:${col(c)}"></i>`).join('')}</div><div class="mute">${Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([c,v])=>esc(c)+' '+F(v)).join(' · ')}</div>`:''}
+    <div class="chips" style="margin-top:10px"><button class="btn" data-pjk="in:${esc(p.id)}">+ Entrée</button><button class="btn ghost" data-pjk="out:${esc(p.id)}">+ Dépense</button>${l.length?'':`<button class="btn ghost" data-pjdel="${esc(p.id)}">${p.del?'Toucher encore pour supprimer':'Supprimer'}</button>`}</div>
+    ${l.length?txList(l.slice().sort((a,b)=>a.d<b.d?-1:1)):''}</div>`}).join(''):'<p class="mute">Aucun projet pour l\'instant.</p>';
+  h+=`<div class="card"><b>Nouveau projet</b><div class="row" style="gap:8px;margin-top:8px"><input id="pj-nom" placeholder="Ex. Construction, Mariage, Voyage…" autocomplete="off"><button class="btn" data-pjnew>Créer</button></div></div>`;
+  return h;
+}
 function vtcView(){
   const V=C.vtc(S,tx(),month,today()),started=today()>=S.vtc.debut;
   let h=head('VTC · Vitz');
@@ -682,9 +704,9 @@ function setView(){
   <div class="row"><b>Objectif du mois</b><span class="num">${F(C.chargesTotal(S)+ +S.epargne)}</span></div>
   <div class="row mute"><span>Petites dépenses par semaine</span><span class="num">${F(C.weeklyBudget(S))}</span></div></div>`;
   h+=`<div class="card"><b>Dépenses ponctuelles</b><p class="mute" style="margin:4px 0">Ajoutées à l'objectif du mois indiqué.</p>${S.ponct.map((p,i)=>`<div class="set" style="grid-template-columns:1fr 6.5em 7em"><span>${esc(p.n)}</span><input data-set="pa${i}" inputmode="numeric" value="${p.a}" aria-label="Montant"><input data-set="pm${i}" value="${p.mois}" aria-label="Mois AAAA-MM"></div>`).join('')}</div>`;
-  {const chipX=(n,k)=>`<button class="chip" data-cdel="${k}:${esc(n)}" aria-label="Retirer ${esc(n)}">${esc(n)} ×</button>`;
+  {const chipX=(n,k)=>`<button class="chip" data-catdel="${k}:${esc(n)}" aria-label="Retirer ${esc(n)}">${esc(n)} ×</button>`;
   h+=`<div class="card"><b>Mes catégories</b><p class="mute" style="margin:4px 0">Ajoute-en depuis + avec « Nouvelle catégorie ». Les anciennes saisies gardent leur catégorie si tu la retires.</p>
-  <div style="margin-top:8px"><b style="font-size:15px">Entrées</b></div>${['Paris sportif','Autre entrée',...(S.catIn||[])].map(n=>`<div class="set"><label style="margin:0;color:var(--ink);display:flex;gap:8px;align-items:center"><input type="checkbox" data-crep="${esc(n)}" ${(S.noRep||[]).includes(n)?'':'checked'} style="width:22px;height:22px"> ${esc(n)}</label>${n==='Autre entrée'||n==='Paris sportif'?'<span></span>':`<button class="chip" data-cdel="in:${esc(n)}" aria-label="Retirer ${esc(n)}">Retirer</button>`}</div>`).join('')}
+  <div style="margin-top:8px"><b style="font-size:15px">Entrées</b></div>${['Paris sportif','Autre entrée',...(S.catIn||[])].map(n=>`<div class="set"><label style="margin:0;color:var(--ink);display:flex;gap:8px;align-items:center"><input type="checkbox" data-crep="${esc(n)}" ${(S.noRep||[]).includes(n)?'':'checked'} style="width:22px;height:22px"> ${esc(n)}</label>${n==='Autre entrée'||n==='Paris sportif'?'<span></span>':`<button class="chip" data-catdel="in:${esc(n)}" aria-label="Retirer ${esc(n)}">Retirer</button>`}</div>`).join('')}
   <div class="mute">Coché = réparti dans Mon salaire, fonds d'urgence et enveloppes. Les entrées digitales sont toujours réparties, la caisse VTC jamais.</div>
   <div style="margin-top:10px"><b style="font-size:15px">Dépenses</b></div><div class="chips">${(S.catOut||[]).map(n=>chipX(n,'out')).join('')||'<span class="mute">Aucune</span>'}</div></div>`;}
   h+=`<div class="card"><b>Digital</b>${n('page',S.prix.page,'Prix d\'une page')}${n('video',S.prix.video,'Vidéo (à partir de)')}${n('meta',S.prix.meta,'Pub Meta client : ta part (%)')}${n('bonus',S.prix.bonus,'Page : pub abonnés bonus')}${n('opages',S.obj.pages,'Objectif pages / mois')}${n('ovideos',S.obj.videos,'Objectif vidéos / mois')}${n('ometa',S.obj.meta,'Objectif budget Meta / mois')}</div>`;
@@ -703,14 +725,14 @@ document.addEventListener('focusout',()=>setTimeout(()=>{if(pendingDraw)safeDraw
 function draw(){
   document.body.dataset.tab=tab;
   drawNav();
-  document.getElementById('app').innerHTML=(tab==='home'?home():tab==='dig'?dig():tab==='vtc'?vtcView():tab==='pub'?pubView():tab==='mc'?mcView():tab==='cli'?cliView():tab==='ech'?echView():tab==='plan'?plan():setView())+`<p class="status">${esc(status)}</p>`;
+  document.getElementById('app').innerHTML=(tab==='home'?home():tab==='dig'?dig():tab==='vtc'?vtcView():tab==='pub'?pubView():tab==='mc'?mcView():tab==='cli'?cliView():tab==='ech'?echView():tab==='plan'?plan():tab==='proj'?projView():setView())+`<p class="status">${esc(status)}</p>`;
   document.getElementById('fab').hidden=tab==='set'||tab==='plan'||tab==='cli';
 }
 
 // ---------- add / edit sheet ----------
 function openSheet(t){
-  const vtcTab=tab==='vtc';
-  form=t?Object.assign({},t,{old:t,p:t.p||'',e:t.e||''},t.b?{a:t.b,b:undefined}:{}):{k:vtcTab?'in':'out',m:vtcTab?'vtc':'perso',c:vtcTab?'Recette':'Nourriture',a:'',d:today(),n:''};
+  const vtcTab=tab==='vtc',pjTab=tab==='proj'&&(S.projets||[]).length;
+  form=t?Object.assign({},t,{old:t,p:t.p||'',e:t.e||''},t.b?{a:t.b,b:undefined}:{}):pjTab?{k:'out',m:'proj',pj:S.projets[0].id,c:'Matériaux',a:'',d:today(),n:''}:{k:vtcTab?'in':'out',m:vtcTab?'vtc':'perso',c:vtcTab?'Recette':'Nourriture',a:'',d:today(),n:''};
   drawSheet();
 }
 function drawSheet(){
@@ -718,10 +740,11 @@ function drawSheet(){
   const cs=cats(f.m,f.k);if(f.old&&f.old.m===f.m&&f.old.k===f.k&&f.c===f.old.c&&cs.indexOf(f.c)<0)cs.push(f.c);if(cs.indexOf(f.c)<0)f.c=cs[0];
   document.getElementById('sheet').innerHTML=`<div class="sheet" data-close><div role="dialog" aria-label="Saisie">
   <div class="row" style="margin-bottom:12px"><h1 style="font-size:24px">${f.old?'Modifier':'Ajouter'}</h1><button class="ib" data-close aria-label="Fermer">×</button></div>
-  <div class="seg" style="margin-bottom:8px"><button data-fm="perso" class="${f.m==='perso'?'on':''}">Perso / Digital</button><button data-fm="vtc" class="${f.m==='vtc'?'on':''}">Caisse VTC</button></div>
+  <div class="seg" style="margin-bottom:8px"><button data-fm="perso" class="${f.m==='perso'?'on':''}">Perso / Digital</button><button data-fm="vtc" class="${f.m==='vtc'?'on':''}">Caisse VTC</button>${(S.projets||[]).length?`<button data-fm="proj" class="${f.m==='proj'?'on':''}">Projet</button>`:''}</div>
   <div class="seg"><button data-fk="out" class="${f.k==='out'?'on':''}" style="${f.k==='out'?'color:var(--red)':''}">Dépense</button><button data-fk="in" class="${f.k==='in'?'on':''}" style="${f.k==='in'?'color:var(--green)':''}">Entrée</button></div>
-  <label>Catégorie</label><div class="chips">${cs.map(c=>`<button class="chip ${c===f.c&&!f.nc?'on':''}" data-fc="${esc(c)}">${esc(c)}</button>`).join('')}${f.m==='perso'?`<button class="chip ${f.nc?'on':''}" data-fnc>＋ Nouvelle catégorie</button>`:''}</div>
-  ${f.nc?`<label for="f-nc">Nom de la nouvelle catégorie</label><input id="f-nc" value="${esc(f.ncn||'')}" placeholder="${f.k==='in'?'Ex. Salaire, Loyer perçu, Vente…':'Ex. Santé, Habits, Cadeaux…'}" autocomplete="off">${f.k==='in'?`<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" id="f-ncr" ${f.ncr===false?'':'checked'} style="width:22px;height:22px"> Répartir dans mon budget</label><div class="mute">Décoche pour un argent qui ne t'appartient pas (ex. fonds d'un chantier).</div>`:''}`:''}
+  <label>Catégorie</label><div class="chips">${cs.map(c=>`<button class="chip ${c===f.c&&!f.nc?'on':''}" data-fc="${esc(c)}">${esc(c)}</button>`).join('')}${f.m!=='vtc'?`<button class="chip ${f.nc?'on':''}" data-fnc>＋ Nouvelle catégorie</button>`:''}</div>
+  ${f.m==='proj'?`<label for="f-pj">Projet</label><select id="f-pj">${(S.projets||[]).map(p=>`<option value="${esc(p.id)}" ${p.id===f.pj?'selected':''}>${esc(p.nom)}</option>`).join('')}</select>`:''}
+  ${f.nc?`<label for="f-nc">Nom de la nouvelle catégorie</label><input id="f-nc" value="${esc(f.ncn||'')}" placeholder="${f.k==='in'?'Ex. Salaire, Loyer perçu, Vente…':'Ex. Santé, Habits, Cadeaux…'}" autocomplete="off">${f.k==='in'&&f.m==='perso'?`<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" id="f-ncr" ${f.ncr===false?'':'checked'} style="width:22px;height:22px"> Répartir dans mon budget</label><div class="mute">Décoche pour un argent qui ne t'appartient pas (ex. fonds d'un chantier).</div>`:''}`:''}
 
   ${linkable(f)?(()=>{const isPub=f.c==='Publicité',opts=pubs.filter(x=>isPub||x.service===f.c);if(!isPub&&f.cl&&f.p===undefined){const k=clients.find(x=>x.id===f.cl);if(k&&orig(k)==='ancien')f.p='ancien'}
     if(f.p===undefined){const act=opts.filter(x=>!x.fin||x.fin>=f.d).sort((a,b)=>a.debut<b.debut?1:-1)[0];f.p=act?act.id:''}
@@ -745,7 +768,7 @@ const partTxt=f=>{const a=num(f.a),c=f.c;
   if(c==='Création de page'){const p=C.part(S,{m:'perso',k:'in',c,a:a||S.prix.page});return `${F(p.fb)} pour la pub abonnés bonus · ${F(p.net)} répartis`}
   if(c==='Vidéo')return '100 % répartis dans les enveloppes.';return ''};
 const linkable=f=>f.m==='perso'&&(f.k==='in'?SERVICES.includes(f.c):f.c==='Publicité');
-function readForm(){const g=id=>document.getElementById(id);if(!g('f-a'))return;if(g('f-p'))form.p=g('f-p').value;if(g('f-s'))form.s=g('f-s').value;if(g('f-cln'))form.cln=g('f-cln').value;if(g('f-e'))form.e=g('f-e').value;if(g('f-nc'))form.ncn=g('f-nc').value;if(g('f-ncr'))form.ncr=g('f-ncr').checked;form.a=g('f-a').value;form.d=g('f-d').value;form.n=g('f-n').value}
+function readForm(){const g=id=>document.getElementById(id);if(!g('f-a'))return;if(g('f-p'))form.p=g('f-p').value;if(g('f-s'))form.s=g('f-s').value;if(g('f-cln'))form.cln=g('f-cln').value;if(g('f-e'))form.e=g('f-e').value;if(g('f-nc'))form.ncn=g('f-nc').value;if(g('f-pj'))form.pj=g('f-pj').value;if(g('f-ncr'))form.ncr=g('f-ncr').checked;form.a=g('f-a').value;form.d=g('f-d').value;form.n=g('f-n').value}
 const num=v=>Math.round(+String(v).replace(/[^\d.,]/g,'').replace(',','.'))||0;
 
 // ---------- events ----------
@@ -758,7 +781,7 @@ document.addEventListener('click',e=>{
   if(d.mon){month=C.ym(C.addMonths(month+'-01',+d.mon));draw();return}
   if(d.edit){const t=tx().find(x=>x.id===d.edit);if(t)openSheet(t);return}
   if(el.id==='fab'){openSheet();return}
-  if(d.fm){readForm();form.nc=0;form.p=undefined;form.m=d.fm;form.k=d.fm==='vtc'?'in':'out';drawSheet();return}
+  if(d.fm){readForm();form.nc=0;form.p=undefined;form.m=d.fm;form.k=d.fm==='vtc'?'in':'out';if(d.fm==='proj'&&!form.pj)form.pj=S.projets[0].id;drawSheet();return}
   if(d.fk){readForm();form.nc=0;form.p=undefined;form.k=d.fk;drawSheet();return}
   if(d.fnc!==undefined){readForm();form.nc=1;drawSheet();const x=document.getElementById('f-nc');if(x)x.focus();return}
   if(d.fc){readForm();form.nc=0;form.c=d.fc;form.p=undefined;form.e=undefined;drawSheet();return}
@@ -769,8 +792,9 @@ document.addEventListener('click',e=>{
     if(!a||!form.d){toast('Indique un montant et une date');return}
     if(form.nc){const nm=(form.ncn||'').trim().replace(/\s+/g,' ');if(!nm){toast('Donne un nom à la nouvelle catégorie');return}
       const ex=cats(form.m,form.k).find(c=>c.toLowerCase()===nm.toLowerCase());form.c=ex||nm;
-      if(!ex){const key=form.k==='in'?'catIn':'catOut';S[key]=[...(S[key]||[]),nm];if(form.k==='in'&&form.ncr===false)S.noRep=[...(S.noRep||[]),nm];save('settings')}}
+      if(!ex){const key=form.m==='proj'?(form.k==='in'?'catPIn':'catPOut'):form.k==='in'?'catIn':'catOut';S[key]=[...(S[key]||[]),nm];if(form.m==='perso'&&form.k==='in'&&form.ncr===false)S.noRep=[...(S.noRep||[]),nm];save('settings')}}
     const t={id:form.old?form.old.id:uid(),d:form.d,k:form.k,m:form.m,c:form.c,a,n:form.n.trim()};
+    if(t.m==='proj'){if(!(S.projets||[]).some(p=>p.id===form.pj)){toast('Choisis un projet');return}t.pj=form.pj}
     if(t.k==='out'&&ECH_CATS.includes(t.c)&&ech.some(x=>x.id===form.e))t.e=form.e;
     // Client is optional: a known name links the entry, a new name creates the client.
     if(t.k==='in'&&linkable(form)&&form.cln!==undefined){const nm=form.cln.trim().replace(/\s+/g,' ');form.cl='';
@@ -780,17 +804,21 @@ document.addEventListener('click',e=>{
     const cli=t.k==='in'&&linkable(form)&&clients.find(x=>x.id===form.cl);
     if(cli){t.cl=cli.id;if(cli.pub&&!form.p)form.p=cli.pub;if(cli.statut==='Devis envoyé'||cli.statut==='En cours'){cli.statut='Payé';save('clients')}}
     if(linkable(form)){const pb=pubs.find(x=>x.id===form.p);if(pb)t.p=pb.id;if(t.c==='Publicité')t.s=pb?pb.service:(form.s||SERVICES[0])}
-    const nf=form;putTx(t,form.old);form=null;drawSheet();month=C.ym(t.d);draw();
+    const nf=form;putTx(t,form.old);form=null;drawSheet();month=C.ym(t.d);if(t.m==='proj')tab='proj';draw();
     if(C.rep(S,t)){
       const pt=C.part(S,t),mm=C.ym(t.d),A1=C.allocate(S,tx(),mm),A0=C.allocate(S,tx().filter(x=>x.id!==t.id),mm),s=[{n:'Mon salaire',v:A1.sal.alloc-A0.sal.alloc},{n:"Fonds d'urgence",v:A1.urg-A0.urg},...A1.rows.map((r,i)=>({n:r.n,v:r.alloc-A0.rows[i].alloc}))].filter(x=>x.v>0.5).sort((x,y)=>y.v-x.v);
       toast((nf.newCl?'Client « '+nf.newCl+' » ajouté. ':'')+(t.p?'Lié à « '+pubName(t.p)+' ». ':'')+(pt.fb?F(pt.fb)+' pour Facebook. ':'')+F(pt.net)+' réparti : '+s.slice(0,4).map(x=>x.n+' '+F(x.v)).join(', ')+'…');
     }else if(t.m==='perso'&&t.k==='out'){
       const FB=C.freeBudget(S,tx(),ech,C.ym(today()),today());
       toast(t.c==='Mon salaire'?(FB.left<0?'Attention : « Mon salaire » de la semaine dépassé de '+F(-FB.left):'Il te reste '+F(FB.left)+' sur « Mon salaire » cette semaine'):'Enregistré');
-    }else toast(t.m==='perso'&&t.k==='in'?'Enregistré, non réparti dans le budget':'Enregistré');
+    }else toast(t.m==='proj'?'Enregistré dans le projet « '+pjName(t.pj)+' », hors de ton budget':t.m==='perso'&&t.k==='in'?'Enregistré, non réparti dans le budget':'Enregistré');
     return;
   }
-  if(d.cdel){const i=d.cdel.indexOf(':'),k=d.cdel.slice(0,i)==='in'?'catIn':'catOut',n=d.cdel.slice(i+1);S[k]=(S[k]||[]).filter(x=>x!==n);if(k==='catIn')S.noRep=(S.noRep||[]).filter(x=>x!==n);save('settings');draw();toast('« '+n+' » retirée de la liste');return}
+  if(d.pjnew!==undefined){const nm=(document.getElementById('pj-nom').value||'').trim().replace(/\s+/g,' ');if(!nm){toast('Donne un nom au projet');return}
+    if((S.projets||[]).some(p=>p.nom.toLowerCase()===nm.toLowerCase())){toast('Ce projet existe déjà');return}projId(nm);save('settings');draw();toast('Projet « '+nm+' » créé');return}
+  if(d.pjk){const i=d.pjk.indexOf(':');form={k:d.pjk.slice(0,i),m:'proj',pj:d.pjk.slice(i+1),c:d.pjk.slice(0,i)==='in'?PJ_IN[0]:PJ_OUT[0],a:'',d:today(),n:''};drawSheet();return}
+  if(d.pjdel){const x=(S.projets||[]).find(p=>p.id===d.pjdel);if(!x||tx().some(t=>t.pj===x.id))return;if(!x.del){x.del=1;draw();return}S.projets=S.projets.filter(p=>p!==x);save('settings');draw();return}
+  if(d.catdel){const i=d.catdel.indexOf(':'),k=d.catdel.slice(0,i)==='in'?'catIn':'catOut',n=d.catdel.slice(i+1);S[k]=(S[k]||[]).filter(x=>x!==n);if(k==='catIn')S.noRep=(S.noRep||[]).filter(x=>x!==n);save('settings');draw();toast('« '+n+' » retirée de la liste');return}
   if(d.mcpay){const x=mc.find(y=>y.id===d.mcpay);if(!x)return;const pg=C.sum(tx().filter(t=>t.mc===x.id),t=>C.part(S,t).gross),a=(+x.budget||0)-pg;if(a<=0)return;
     const t={id:uid(),d:today(),k:'in',m:'perso',c:'Commission Meta',a,n:'Pub client',cl:x.cl,mc:x.id};const k=clients.find(c=>c.id===x.cl);if(k){if(k.pub&&pubs.some(p=>p.id===k.pub))t.p=k.pub;if(k.statut!=='Payé'){k.statut='Payé';save('clients')}}
     putTx(t);month=C.ym(t.d);draw();const pt=C.part(S,t);toast(F(a)+' encaissé : '+F(pt.net)+' pour toi, '+F(pt.fb)+' pour Facebook');return}
@@ -859,7 +887,7 @@ async function exportData(kind){
   if(kind==='csv'){
     const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
     const pn=id=>{const x=pubs.find(y=>y.id===id);return x?x.nom:''};
-    data='﻿Date;Caisse;Type;Catégorie;Montant (FCFA);Note;Service pub;Campagne;Ta part;Part Facebook\n'+tx().sort((a,b)=>a.d<b.d?-1:1).map(t=>[t.d,t.m==='vtc'?'VTC':'Perso',t.k==='in'?'Entrée':'Sortie',q(t.c),t.a,q(t.n),q(t.s),q(pn(t.p)),C.part(S,t).net,C.part(S,t).fb].join(';')).join('\n');
+    data='﻿Date;Caisse;Type;Catégorie;Montant (FCFA);Note;Service pub;Campagne;Ta part;Part Facebook\n'+tx().sort((a,b)=>a.d<b.d?-1:1).map(t=>[t.d,t.m==='vtc'?'VTC':t.m==='proj'?q('Projet : '+pjName(t.pj)):'Perso',t.k==='in'?'Entrée':'Sortie',q(t.c),t.a,q(t.n),q(t.s),q(pn(t.p)),C.part(S,t).net,C.part(S,t).fb].join(';')).join('\n');
     name='mon-suivi-'+today()+'.csv';
   }else{data=JSON.stringify({app:'monsuivi',v:1,S,months,clients,tasks,pubs,ech,mc});name='mon-suivi-sauvegarde-'+today()+'.json'}
   const done=()=>{if(kind==='json'){try{localStorage.setItem('monsuivi.backup',today())}catch(e){}}};
